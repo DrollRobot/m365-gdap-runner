@@ -59,7 +59,8 @@ def test_example_that_writes_files_takes_its_folder_as_o_or_output(
     with pytest.raises(SystemExit) as exc:
         runpy.run_path(str(path), run_name="__main__")
     assert exc.value.code == 0
-    assert "-o DIR, --output DIR" in capsys.readouterr().out
+    # Python 3.13 prints "-o, --output DIR"; older Pythons print "-o DIR, --output DIR".
+    assert re.search(r"-o( DIR)?, --output DIR", capsys.readouterr().out)
 
 
 @pytest.mark.parametrize(
