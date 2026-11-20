@@ -4,12 +4,6 @@
   perform the prodedure described below. When replying to the user, do not describe
   every step taken, only decisions and further action required.
 
-## Update precommit
-```
-# update precommit dependencies
-uv run pre-commit autoupdate
-```
-
 ## Commit
 - Review before writing commit messages: [AGENTS.COMMITTING.md](AGENTS.COMMITTING.md).
 - Commit all untracked files.
@@ -23,7 +17,8 @@ uv run pre-commit autoupdate
    For any advisory reported, raise that dependency's floor in
    `[project.dependencies]` (or its dependency group) to the fixed version.
 
-2. **Refresh the lockfile** within existing pyproject.toml bounds:
+2. **Refresh the lockfile** within existing pyproject.toml bounds. The
+   pre-commit hooks run from the venv, so this updates them too:
    ```
    uv lock --upgrade
    ```
@@ -124,5 +119,5 @@ date. Use this format in place of Keep a Changelog's `## [1.2.3] - 2026-01-31`:
 ## Commit any remaining files.
 
 ## Prompt user to finish the process.
-- The user will run push_new_tag_to_main.py to update package version, merge to main,
+- The user will run `push-new-tag-to-main` to update package version, merge to main,
    create tag, and push.

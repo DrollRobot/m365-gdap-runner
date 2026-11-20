@@ -25,11 +25,6 @@ import platformdirs
 
 from m365_gdap_runner.config.schema import APP_NAME, ENV_PREFIX
 
-# Version of this module. It ships to projects generated from this template,
-# so bump on every change to let scripts/compare_to_template.py flag stale
-# copies: patch = bugfix, minor = new behavior, major = breaking change.
-__version__ = "1.0.1"
-
 # Environment variable overriding the config *directory* (not the file).
 CONFIG_DIR_ENV = ENV_PREFIX + "CONFIG_DIR"
 

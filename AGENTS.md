@@ -6,19 +6,21 @@ A utility for running scripts across multiple M365 tenants with GDAP permissions
 ## General rules
 - Environment values are are stored in the config system. Package config schema
   is defined in src/name/config/schema.py.
+- Secrets are stored only in keyvault or keyring. Never in source, never in
+  plain-text on disk.
 
 ## Code Formatting and Style
 - Follow pep8 style guidelines.
 - Always include thorough docstrings for all functions and classes.
 - Line length limit: 100 characters.
 - Use type hints for all function signatures.
-- Do not fight automatic formatting. Always commit autoformatting changes, even if
-  they're out of scope for the current task.
 
 ## pre-commit
+- Do not fight automatic formatting. Always commit autoformatting changes, even if
+  they're out of scope for the current task.
 - Formatting changes and detect-secrets updates to the .secrets.baseline are routine
-  and expected. If all that's required is re-staging and re-committing, this is not
-  something worth reporting to the user. Just move on.
+  and expected. If all that's required is re-staging and re-committing, DO NOT REPORT
+  TO THE USER. Only report when user interaction is required.
 
 ## detect-secrets
 This repo uses detect-secrets.

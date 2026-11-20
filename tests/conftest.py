@@ -4,9 +4,10 @@ Tests are tagged with the marker taxonomy documented in AGENTS.TESTING.md.
 The dependency axis is what gates external resources:
 
 Live tests (marked @pytest.mark.live) require a real external resource --
-network, secrets, a live tenant, or a third-party API -- configured through
-the config system (config.toml + the credential backend; see
-src/m365_gdap_runner/config/). Select on that axis with:
+network, secrets, a live tenant, or a third-party API.
+They are configured through the config system (config.toml + the credential
+backend; see src/m365_gdap_runner/config/).
+Select on that axis with:
 
     pytest -m "not live"   # offline tests only (the default pre-commit run)
     pytest -m live         # live tests only

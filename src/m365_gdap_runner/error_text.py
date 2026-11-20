@@ -5,7 +5,7 @@ it in three ways:
 
 - A consent error from azure-auth's Graph client counts the scopes the tenant lacks instead
   of listing them. Its fields say which ones they are, so no text is read.
-- Microsoft's ``Trace ID: … Correlation ID: … Timestamp: …``, which ends every sign-in error
+- Microsoft's ``Trace ID: ... Correlation ID: ... Timestamp: ...``, which ends every sign-in error
   and only matters to Microsoft support, is dropped.
 - A message still longer than :data:`MAX_LENGTH` characters is cut to its first sentence.
 

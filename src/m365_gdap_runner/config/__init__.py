@@ -16,11 +16,11 @@ edits it; no hand-editing is required.
 Module map (each module's docstring carries its own removal instructions
 where applicable):
 
-- ``schema.py``  — the ``Settings`` dataclass: single source of truth for
+- ``schema.py``  - the ``Settings`` dataclass: single source of truth for
   option names, types, defaults, secret classification, and help text.
-- ``paths.py``   — config-directory resolution.
-- ``file.py``    — config.toml reading and validation.
-- ``resolve.py`` — the precedence engine behind :func:`load_settings`.
+- ``paths.py``   - config-directory resolution.
+- ``file.py``    - config.toml reading and validation.
+- ``resolve.py`` - the precedence engine behind :func:`load_settings`.
 """
 
 from __future__ import annotations

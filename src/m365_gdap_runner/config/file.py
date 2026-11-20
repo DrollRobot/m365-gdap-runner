@@ -38,11 +38,6 @@ from typing import Any, cast
 
 from m365_gdap_runner.config.schema import ConfigError, is_secret
 
-# Version of this module. It ships to projects generated from this template,
-# so bump on every change to let scripts/compare_to_template.py flag stale
-# copies: patch = bugfix, minor = new behavior, major = breaking change.
-__version__ = "2.1.0"
-
 # Keys legal only at the top level of the file.
 RESERVED_TOP_LEVEL_KEYS = frozenset({"default_profile", "profiles"})
 
