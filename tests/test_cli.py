@@ -50,7 +50,6 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 # Microsoft Graph's own application ID: the resource of an app's Graph grant.
 GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000"
-AUDIT_DISABLED = load_script(EXAMPLES / "audit_disabled.py")
 ENTRA_AUDIT_LOGS = load_script(EXAMPLES / "entra_audit_logs.py")
 
 # The real one: the fixture below replaces it so tests do not stack handlers on the root logger.
@@ -162,19 +161,33 @@ def test_the_parser_refuses_bad_values(argv: list[str]) -> None:
 
 
 @pytest.mark.unit
-def test_the_parser_main_builds_is_described_by_the_scripts_docstring() -> None:
-    parser = cli._parser(AUDIT_DISABLED)
-    assert parser.description == ("Example script: is mailbox auditing switched off tenant-wide?")
+def test_the_parser_main_builds_is_described_by_the_scripts_docstring(tmp_path: Path) -> None:
+    script = _script(
+        tmp_path,
+        '''
+        """Is mailbox auditing off in each tenant?
+
+        The rest of the docstring is not the description.
+        """
+
+        def run(ctx):
+            return None
+        ''',
+    )
+    parser = cli._parser(script)
+    assert parser.description == "Is mailbox auditing off in each tenant?"
     assert "--include" in parser.format_help()
 
 
 @pytest.mark.unit
-def test_main_returns_130_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_returns_130_on_interrupt(
+    monkeypatch: pytest.MonkeyPatch, recorder: ModuleType
+) -> None:
     def interrupted(*args: object, **kwargs: object) -> int:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cli, "_run", interrupted)
-    assert cli.main(AUDIT_DISABLED, _args("--include", "all")) == 130
+    assert cli.main(recorder, _args("--include", "all")) == 130
 
 
 @contextlib.contextmanager
@@ -532,23 +545,6 @@ def test_runs_the_graph_example_and_its_report(
         ("beta corp", TENANT_B, "ok", 1, None),
     ]
     assert fake_msal.interactive_calls == 1
-
-
-@pytest.mark.integration
-def test_runs_the_exchange_example_whose_log_is_the_report(
-    fake_msal: FakeMsal, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.INFO)
-    assert _main(AUDIT_DISABLED, "--include", "all") == 0
-    assert capsys.readouterr().out == ""
-    # The runner's own warning, of the missing tenants file, aside.
-    warnings = [
-        r.getMessage()
-        for r in caplog.records
-        if r.levelno == logging.WARNING and r.name != cli.__name__
-    ]
-    assert warnings == ["Mailbox auditing is off tenant-wide (AuditDisabled is True)"]
-    assert fake_msal.interactive_calls == 2
 
 
 @pytest.mark.integration

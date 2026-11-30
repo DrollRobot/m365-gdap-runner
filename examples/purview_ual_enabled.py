@@ -5,14 +5,24 @@
 #   "xlsxwriter>=3.3.4",
 # ]
 # ///
-"""Example script: is the unified audit log on in each tenant?
+"""Example script: are the Purview unified audit log and mailbox auditing on in each tenant?
 
-``run()`` reads one tenant's ``UnifiedAuditLogIngestionEnabled`` and warns when it is off.
-After the last tenant, ``report()`` writes one workbook with a row per tenant, failed ones
-included, in the current folder or ``--output``::
+The unified audit log (UAL) is the log that Purview's Audit search reads. It holds audit
+records from Exchange, SharePoint, Entra, Teams and other services.
+``UnifiedAuditLogIngestionEnabled`` decides whether the UAL records anything. When it is
+False, none of those records can be searched.
 
-    uv run unified_audit_log.py --include all
-    uv run unified_audit_log.py --include all --output reports
+Mailbox auditing is Exchange's record of actions taken in mailboxes, such as reads, deletes
+and sends. ``AuditDisabled`` is the tenant-wide switch for it. When it is True, Exchange
+creates no mailbox audit records, even for mailboxes whose own ``AuditEnabled`` is True. With
+no records created, none reach the UAL.
+
+``run()`` reads both settings for one tenant and warns for each one that is off. After the
+last tenant, ``report()`` writes one workbook with a row per tenant, failed ones included, in
+the current folder or ``--output``::
+
+    uv run purview_ual_enabled.py --include all
+    uv run purview_ual_enabled.py --include all --output reports
 
 A workbook never replaces another: where its name is taken, it gets the first free
 ``_2``, ``_3``, and so on.
@@ -45,30 +55,46 @@ CONTINUE_ON_ERROR = True
 # Where the workbook goes: the current folder. ``--output`` replaces it.
 OUT_DIR = Path()
 
+# Output files are named this, then today's date.
+FILE_STEM = "PurviewUalEnabled"
+
+# The settings ``run()`` reads, by name, in the order of their workbook columns.
+SETTINGS = ["UnifiedAuditLogIngestionEnabled", "AuditDisabled"]
+
 # The workbook's columns, in order.
-COLUMNS = ["Tenant", "TenantId", "Status", "UnifiedAuditLogIngestionEnabled", "Error"]
+COLUMNS = ["Tenant", "TenantId", "Status", *SETTINGS, "Error"]
 
 # The workbook's font, and its size in points.
 FONT = "Consolas"
 FONT_SIZE = 11
 
 
-def run(ctx: TenantContext) -> bool:
-    """Read whether audit records reach the tenant's unified audit log.
+def run(ctx: TenantContext) -> dict[str, bool]:
+    """Read whether the tenant's Purview unified audit log (UAL) and mailbox auditing are on.
 
     Args:
         ctx: The tenant context supplied by the runner.
 
     Returns:
-        ``UnifiedAuditLogIngestionEnabled``.
+        ``UnifiedAuditLogIngestionEnabled`` and ``AuditDisabled``, by name.
     """
-    (config,) = ctx.exchange.run("Get-AdminAuditLogConfig")
-    enabled = bool(config.get("UnifiedAuditLogIngestionEnabled"))
-    if enabled:
-        logger.info("Unified audit log is on")
+    (audit_log_config,) = ctx.exchange.run("Get-AdminAuditLogConfig")
+    ual_enabled = bool(audit_log_config.get("UnifiedAuditLogIngestionEnabled"))
+    if ual_enabled:
+        logger.info("Purview unified audit log is on")
     else:
-        logger.warning("Unified audit log is off (UnifiedAuditLogIngestionEnabled is False)")
-    return enabled
+        logger.warning(
+            "Purview unified audit log is off (UnifiedAuditLogIngestionEnabled is False)"
+        )
+
+    (org_config,) = ctx.exchange.run("Get-OrganizationConfig")
+    audit_disabled = bool(org_config.get("AuditDisabled"))
+    if audit_disabled:
+        logger.warning("Mailbox auditing is off tenant-wide (AuditDisabled is True)")
+    else:
+        logger.info("Mailbox auditing is on tenant-wide")
+
+    return {"UnifiedAuditLogIngestionEnabled": ual_enabled, "AuditDisabled": audit_disabled}
 
 
 def report(results: list[TenantResult]) -> None:
@@ -76,21 +102,23 @@ def report(results: list[TenantResult]) -> None:
 
     Args:
         results: Every tenant's result, in run order. A tenant that failed has its status
-            and error, and a blank ``UnifiedAuditLogIngestionEnabled``.
+            and error, and blank settings.
     """
     if not results:
         print("No tenants ran; no workbook written.")
         return
-    rows = [
-        [
-            result.tenant.display_name,
-            result.tenant.tenant_id,
-            result.status,
-            result.result if isinstance(result.result, bool) else None,
-            result.error,
-        ]
-        for result in results
-    ]
+    rows = []
+    for result in results:
+        settings = result.result if isinstance(result.result, dict) else {}
+        rows.append(
+            [
+                result.tenant.display_name,
+                result.tenant.tenant_id,
+                result.status,
+                *(settings.get(name) for name in SETTINGS),
+                result.error,
+            ]
+        )
     options = {
         # Every cell's font, unless its format says otherwise. With no font scheme, Excel shows
         # FONT itself, not the theme's font, Calibri.
@@ -123,7 +151,7 @@ def report(results: list[TenantResult]) -> None:
             longest = max(len(str(value)) for value in column if value is not None)
             sheet.set_column(number, number, min(longest + 2, 80))
 
-    path, file = _create(f"UnifiedAuditLog_{datetime.date.today().isoformat()}", ".xlsx")
+    path, file = _create(f"{FILE_STEM}_{datetime.date.today().isoformat()}", ".xlsx")
     with file:
         file.write(data.getvalue())
     print(f"Wrote {path}")
@@ -136,7 +164,7 @@ def _create(stem: str, suffix: str) -> tuple[Path, BinaryIO]:
     replaced.
 
     Args:
-        stem: The file name before its suffix, such as ``UnifiedAuditLog_2026-10-29``.
+        stem: The file name before its suffix, such as ``PurviewUalEnabled_2026-10-29``.
         suffix: The file name's suffix, such as ``.xlsx``.
 
     Returns:
@@ -160,7 +188,9 @@ if __name__ == "__main__":
 
     from m365_gdap_runner import add_arguments, main
 
-    parser = argparse.ArgumentParser(description="Is the unified audit log on in each tenant?")
+    parser = argparse.ArgumentParser(
+        description="Are the Purview unified audit log and mailbox auditing on in each tenant?"
+    )
     parser.add_argument(
         "-o",
         "--output",
