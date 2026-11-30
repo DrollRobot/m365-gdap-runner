@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
 SERVICE_PRINCIPAL_ENABLED = ROOT / "examples" / "service_principal_enabled.py"
 MESSAGE_TRACE = ROOT / "examples" / "exchange_message_trace.py"
+PASSWORD_EXPIRATION = ROOT / "examples" / "password_expiration.py"
 
 # The block a script's header lives in, as PEP 723 gives the pattern.
 BLOCK = re.compile(r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$")
@@ -149,3 +150,36 @@ def test_message_trace_command_line_takes_the_filter_as_given(
         runpy.run_path(str(MESSAGE_TRACE), run_name="__main__")
     assert exc.value.code == 0
     assert seen == [(given, size, Path("x"))]
+
+
+@pytest.mark.parametrize(
+    ("days", "expected"),
+    [
+        (2147483647, "Set passwords to never expire"),
+        (90, "90 days"),
+        (730, "730 days"),
+        (None, "Not set"),
+    ],
+    ids=["never", "90", "730", "not set"],
+)
+def test_password_expiration_policy_reads_graphs_value(days: int | None, expected: str) -> None:
+    assert load_script(PASSWORD_EXPIRATION).policy(days) == expected
+
+
+def test_password_expiration_summary_is_the_policy_when_every_domain_has_it() -> None:
+    module = load_script(PASSWORD_EXPIRATION)
+    policies = {"contoso.onmicrosoft.com": "90 days", "contoso.com": "90 days"}
+    assert module.summary(policies) == "90 days"
+
+
+def test_password_expiration_summary_lists_each_policy_with_its_domains_sorted() -> None:
+    module = load_script(PASSWORD_EXPIRATION)
+    policies = {
+        "fabrikam.com": "Set passwords to never expire",
+        "contoso.onmicrosoft.com": "90 days",
+        "Contoso.com": "90 days",
+    }
+    assert module.summary(policies) == (
+        "90 days (Contoso.com, contoso.onmicrosoft.com); "
+        "Set passwords to never expire (fabrikam.com)"
+    )

@@ -45,6 +45,7 @@ ENTRA_SIGN_IN_LOGS = EXAMPLES / "entra_sign_in_logs.py"
 ENTRA_AUDIT_LOGS = EXAMPLES / "entra_audit_logs.py"
 MESSAGE_TRACE = EXAMPLES / "exchange_message_trace.py"
 GRAPH_SCOPES = EXAMPLES / "graph_scopes.py"
+PASSWORD_EXPIRATION = EXAMPLES / "password_expiration.py"
 
 
 def _example(path: Path) -> Payload:
@@ -1579,3 +1580,173 @@ def test_graph_scopes_keeps_an_earlier_runs_files(
     assert capsys.readouterr().out == f"Wrote {workbook}\nWrote {exported}\n"
     assert graph_scopes.load_results(exported) == _graph_scopes_results()
     _assert_consolas(workbook)
+
+
+# --- password_expiration.py --------------------------------------------------------------
+
+# The passwordValidityPeriodInDays Graph returns for a domain set to never expire.
+NEVER_EXPIRE = 2147483647
+
+
+def _domain(
+    name: str, days: int | None, *, verified: bool = True, managed: bool = True
+) -> dict[str, Any]:
+    """Build a domain as the list read returns it."""
+    return {
+        "id": name,
+        "isVerified": verified,
+        "authenticationType": "Managed" if managed else "Federated",
+        "passwordValidityPeriodInDays": days,
+    }
+
+
+def _domain_services(
+    domains: dict[str, list[dict[str, Any]]], *, refused: str | None = None
+) -> httpx2.MockTransport:
+    """Fake Graph holding *domains* per tenant.
+
+    The tenant *refused* names answers the domain read with a 403, as without a role that may
+    read domains.
+    """
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path != "/v1.0/domains":
+            return fake_services(request)
+        assert request.url.params["$select"] == (
+            "id,isVerified,authenticationType,passwordValidityPeriodInDays"
+        )
+        tenant = bearer_tenant(request)
+        if tenant == refused:
+            error = {"code": "Authorization_RequestDenied", "message": "Insufficient privileges."}
+            return httpx2.Response(403, json={"error": error})
+        return httpx2.Response(200, json={"value": domains.get(tenant, [])})
+
+    return httpx2.MockTransport(handler)
+
+
+@pytest.fixture
+def password_expiration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    """The example, run through ``main()`` with ``--include all``, writing to a temp dir."""
+    monkeypatch.setenv(ENV_PREFIX + "PARTNER_TENANT_ID", PARTNER_TENANT)
+    monkeypatch.setenv(ENV_PREFIX + "USERNAME", USER)
+    monkeypatch.setattr(cli, "configure_logging", lambda verbosity: None)
+    module = load_script(PASSWORD_EXPIRATION)
+    monkeypatch.setattr(module, "OUT_DIR", tmp_path / "reports")
+    return module
+
+
+def test_password_expiration_shows_each_tenants_policy_from_its_verified_managed_domains(
+    fake_msal: FakeMsal,
+    password_expiration: Any,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    domains = {
+        TENANT_A: [
+            _domain("alpha.onmicrosoft.com", NEVER_EXPIRE),
+            _domain("alpha.example", NEVER_EXPIRE),
+            # Left out: no user name can end in an unverified domain, and the policy does not
+            # apply to a federated domain's users.
+            _domain("new.alpha.example", 90, verified=False),
+            _domain("sso.alpha.example", 90, managed=False),
+        ],
+        TENANT_B: [
+            _domain("beta.onmicrosoft.com", 90),
+            _domain("new.beta.example", NEVER_EXPIRE),
+            _domain("beta.example", 90),
+            _domain("old.beta.example", None),
+        ],
+    }
+
+    assert _run_all(password_expiration, _domain_services(domains)) == 0
+
+    (path,) = (tmp_path / "reports").iterdir()
+    assert path.name == f"PasswordExpiration_{datetime.date.today().isoformat()}.xlsx"
+    assert capsys.readouterr().out == f"Wrote {path}\n"
+    mixed = (
+        "90 days (beta.example, beta.onmicrosoft.com); Not set (old.beta.example); "
+        "Set passwords to never expire (new.beta.example)"
+    )
+    assert _sheets(path) == {
+        "Tenants": [
+            ("Tenant", "Status", "TenantId", "PasswordExpiration", "Error"),
+            ("Alpha", "ok", TENANT_A, "Set passwords to never expire", None),
+            ("beta corp", "ok", TENANT_B, mixed, None),
+        ]
+    }
+    assert [
+        (r.levelname, r.getMessage())
+        for r in caplog.records
+        if r.filename == PASSWORD_EXPIRATION.name
+    ] == [
+        ("INFO", "Password expiration: Set passwords to never expire"),
+        ("INFO", f"Password expiration: {mixed}"),
+    ]
+    # Each tenant is asked for the least privileged scope that reads domains.
+    assert (
+        GRAPH_CLI_CLIENT_ID,
+        ("https://graph.microsoft.com/Domain.Read.All",),
+    ) in fake_msal.silent_calls(TENANT_A)
+
+
+def test_password_expiration_goes_on_after_a_tenant_error(
+    fake_msal: FakeMsal, password_expiration: Any, tmp_path: Path
+) -> None:
+    domains = {TENANT_B: [_domain("beta.onmicrosoft.com", 90)]}
+
+    assert _run_all(password_expiration, _domain_services(domains, refused=TENANT_A)) == 1
+
+    (path,) = (tmp_path / "reports").iterdir()
+    alpha, beta = _sheets(path)["Tenants"][1:]
+    assert alpha[:4] == ("Alpha", "error", TENANT_A, None)
+    assert "403 Authorization_RequestDenied" in alpha[4]
+    assert beta == ("beta corp", "ok", TENANT_B, "90 days", None)
+
+
+def test_password_expiration_workbook_lists_the_tenants_that_failed(
+    tmp_path: Path, password_expiration: Any
+) -> None:
+    password_expiration.report(
+        [
+            TenantResult(Tenant(TENANT_A, "Alpha"), "ok", "90 days"),
+            TenantResult(Tenant(TENANT_B, "beta corp"), "auth_failed", error="AADSTS65001"),
+        ]
+    )
+    (path,) = (tmp_path / "reports").iterdir()
+    sheet = load_workbook(path)["Tenants"]
+    assert list(sheet.iter_rows(min_row=2, values_only=True)) == [
+        ("Alpha", "ok", TENANT_A, "90 days", None),
+        ("beta corp", "auth_failed", TENANT_B, None, "AADSTS65001"),
+    ]
+    assert sheet.freeze_panes == "A2"
+    (table,) = sheet.tables.values()
+    assert table.ref == "A1:E3"
+    assert table.tableStyleInfo is not None
+    assert table.tableStyleInfo.name == "TableStyleMedium8"
+    _assert_consolas(path)
+
+
+def test_password_expiration_writes_no_workbook_when_no_tenant_ran(
+    tmp_path: Path, password_expiration: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    password_expiration.report([])
+    assert not (tmp_path / "reports").exists()
+    assert capsys.readouterr().out == "No tenants ran; no workbook written.\n"
+
+
+def test_password_expiration_keeps_an_earlier_workbook(
+    tmp_path: Path, password_expiration: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    results = [TenantResult(Tenant(TENANT_A, "Alpha"), "ok", "90 days")]
+    password_expiration.report(results)
+    (first,) = (tmp_path / "reports").iterdir()
+    earlier = first.read_bytes()
+
+    password_expiration.report(results)
+
+    second = first.with_name(f"{first.stem}_2.xlsx")
+    assert sorted(p.name for p in (tmp_path / "reports").iterdir()) == [first.name, second.name]
+    assert first.read_bytes() == earlier
+    assert capsys.readouterr().out == f"Wrote {first}\nWrote {second}\n"

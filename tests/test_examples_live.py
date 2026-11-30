@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,10 @@ from tests._gdap_fakes import load_script
 pytestmark = [pytest.mark.e2e, pytest.mark.live, pytest.mark.usefixtures("settings")]
 
 MESSAGE_TRACE = Path(__file__).resolve().parents[1] / "examples" / "exchange_message_trace.py"
+PASSWORD_EXPIRATION = Path(__file__).resolve().parents[1] / "examples" / "password_expiration.py"
+
+# One policy, as the password expiration example writes it.
+POLICY = r"(\d+ days|Not set|Set passwords to never expire)"
 
 
 def _window(days: int = 9) -> dict[str, str]:
@@ -196,3 +201,24 @@ def test_message_trace_reports_one_date_without_the_other(
     assert code == 1
     assert {row[2] for row in rows} == {"error"}
     assert records == []
+
+
+def test_password_expiration_shows_a_policy_for_every_tenant(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(cli, "configure_logging", lambda verbosity: None)
+    module: Any = load_script(PASSWORD_EXPIRATION)
+    module.OUT_DIR = tmp_path
+    parser = argparse.ArgumentParser()
+    cli.add_arguments(parser)
+
+    code = cli.main(module, parser.parse_args(["--include", "pilot"]))
+
+    assert code == 0
+    (workbook,) = tmp_path.glob("PasswordExpiration_*.xlsx")
+    rows = list(load_workbook(workbook)["Tenants"].iter_rows(min_row=2, values_only=True))
+    assert rows
+    assert {row[1] for row in rows} == {"ok"}
+    # One policy for the tenant, or each policy with its domains where they differ.
+    shape = rf"{POLICY}|{POLICY} \(.+\)(; {POLICY} \(.+\))+"
+    assert all(re.fullmatch(shape, str(row[3])) for row in rows), [row[3] for row in rows]
