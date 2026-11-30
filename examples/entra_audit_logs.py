@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #   "m365-gdap-runner @ git+https://github.com/DrollRobot/m365-gdap-runner.git@v0.2.0",
-#   "xlsxwriter>=3.3.1",
+#   "xlsxwriter>=3.3.4",
 # ]
 # ///
 """Example script: the Entra audit logs that match a filter, in each tenant.

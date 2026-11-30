@@ -28,7 +28,7 @@ docs = [
 test = [
     "pytest>=9.0.3,<10",  # GHSA-6w46-j5rx-g56g
     "pytest-cov>=7.1,<8",
-    "xlsxwriter>=3.3.1,<4",  # the examples write workbooks with it
+    "xlsxwriter>=3.3.4,<4",  # the examples write workbooks with it
 ]
 secrets = [
     "detect-secrets>=1.5,<2",
@@ -132,10 +132,16 @@ mypy_path = [
 
 # AGENTS: ONLY ADD OVERRIDES IF, AFTER RESEARCHING, THERE IS NO TYPE STUB AVAILABLE.
 [[tool.mypy.overrides]]
-# msal, msal-extensions and xlsxwriter ship no py.typed marker and have no stub package on
-# PyPI (types-msal, types-msal-extensions, types-xlsxwriter, xlsxwriter-stubs: all 404).
-module = ["msal", "msal.*", "msal_extensions", "msal_extensions.*", "xlsxwriter", "xlsxwriter.*"]
+# msal and msal-extensions ship no py.typed marker and have no stub package on PyPI
+# (types-msal, types-msal-extensions: both 404).
+module = ["msal", "msal.*", "msal_extensions", "msal_extensions.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# xlsxwriter has type hints in its code but no py.typed marker, and no stub package exists
+# (types-xlsxwriter, xlsxwriter-stubs: both 404): read its hints rather than silence it.
+module = ["xlsxwriter", "xlsxwriter.*"]
+follow_untyped_imports = true
 
 [tool.vulture]
 # tests/ is left out on purpose: a test calling otherwise-unused code would
