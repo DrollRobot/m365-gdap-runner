@@ -7,6 +7,7 @@ import datetime
 import json
 import logging
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -1587,6 +1588,17 @@ def test_graph_scopes_keeps_an_earlier_runs_files(
 # The passwordValidityPeriodInDays Graph returns for a domain set to never expire.
 NEVER_EXPIRE = 2147483647
 
+# The example's workbook columns.
+PASSWORD_COLUMNS = (
+    "Tenant",
+    "Status",
+    "TenantId",
+    "PasswordExpiration",
+    "OnPremisesSyncEnabled",
+    "CloudPasswordPolicyForPasswordSyncedUsersEnabled",
+    "Error",
+)
+
 
 def _domain(
     name: str, days: int | None, *, verified: bool = True, managed: bool = True
@@ -1600,28 +1612,52 @@ def _domain(
     }
 
 
-def _domain_services(
-    domains: dict[str, list[dict[str, Any]]], *, refused: str | None = None
+def _password_services(
+    domains: dict[str, list[dict[str, Any]]],
+    sync: Mapping[str, tuple[bool | None, bool | None]],
+    *,
+    refused: str | None = None,
 ) -> httpx2.MockTransport:
-    """Fake Graph holding *domains* per tenant.
+    """Fake Graph holding *domains* and on-prem sync settings per tenant.
 
-    The tenant *refused* names answers the domain read with a 403, as without a role that may
-    read domains.
+    *sync* maps a tenant to its ``onPremisesSyncEnabled`` and
+    ``cloudPasswordPolicyForPasswordSyncedUsersEnabled``. A tenant missing from it has a null
+    ``onPremisesSyncEnabled`` and no sync object at all. The tenant *refused* names answers
+    the sync settings read with a 403, as without Global Administrator.
     """
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        if request.url.path != "/v1.0/domains":
-            return fake_services(request)
-        assert request.url.params["$select"] == (
-            "id,isVerified,authenticationType,passwordValidityPeriodInDays"
-        )
         tenant = bearer_tenant(request)
-        if tenant == refused:
-            error = {"code": "Authorization_RequestDenied", "message": "Insufficient privileges."}
-            return httpx2.Response(403, json={"error": error})
-        return httpx2.Response(200, json={"value": domains.get(tenant, [])})
+        path = request.url.path
+        enabled, cloud_policy = sync.get(tenant, (None, None))
+        if path == "/v1.0/domains":
+            assert request.url.params["$select"] == (
+                "id,isVerified,authenticationType,passwordValidityPeriodInDays"
+            )
+            return httpx2.Response(200, json={"value": domains.get(tenant, [])})
+        if path == "/v1.0/organization":
+            assert request.url.params["$select"] == "onPremisesSyncEnabled"
+            return httpx2.Response(200, json={"value": [{"onPremisesSyncEnabled": enabled}]})
+        if path == "/v1.0/directory/onPremisesSynchronization":
+            assert request.url.params["$select"] == "features"
+            if tenant == refused:
+                error = {"code": "Authorization_RequestDenied", "message": "Insufficient."}
+                return httpx2.Response(403, json={"error": error})
+            features = {"cloudPasswordPolicyForPasswordSyncedUsersEnabled": cloud_policy}
+            held = [{"features": features}] if tenant in sync else []
+            return httpx2.Response(200, json={"value": held})
+        return fake_services(request)
 
     return httpx2.MockTransport(handler)
+
+
+def _password_result(policy: str, enabled: bool | None, cloud_policy: bool | None) -> Any:
+    """Build what the example's run() returns for one tenant."""
+    return {
+        "PasswordExpiration": policy,
+        "OnPremisesSyncEnabled": enabled,
+        "CloudPasswordPolicyForPasswordSyncedUsersEnabled": cloud_policy,
+    }
 
 
 @pytest.fixture
@@ -1635,7 +1671,7 @@ def password_expiration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     return module
 
 
-def test_password_expiration_shows_each_tenants_policy_from_its_verified_managed_domains(
+def test_password_expiration_shows_each_tenants_policy_and_sync_settings(
     fake_msal: FakeMsal,
     password_expiration: Any,
     tmp_path: Path,
@@ -1659,21 +1695,25 @@ def test_password_expiration_shows_each_tenants_policy_from_its_verified_managed
             _domain("old.beta.example", None),
         ],
     }
+    # Alpha has never synced and has no sync object. Beta syncs, with the default setting.
+    sync = {TENANT_B: (True, False)}
 
-    assert _run_all(password_expiration, _domain_services(domains)) == 0
+    assert _run_all(password_expiration, _password_services(domains, sync)) == 0
 
     (path,) = (tmp_path / "reports").iterdir()
     assert path.name == f"PasswordExpiration_{datetime.date.today().isoformat()}.xlsx"
     assert capsys.readouterr().out == f"Wrote {path}\n"
+    # Every domain is listed, even where the tenant's domains agree.
+    agreed = "Set passwords to never expire (alpha.example, alpha.onmicrosoft.com)"
     mixed = (
         "90 days (beta.example, beta.onmicrosoft.com); Not set (old.beta.example); "
         "Set passwords to never expire (new.beta.example)"
     )
     assert _sheets(path) == {
         "Tenants": [
-            ("Tenant", "Status", "TenantId", "PasswordExpiration", "Error"),
-            ("Alpha", "ok", TENANT_A, "Set passwords to never expire", None),
-            ("beta corp", "ok", TENANT_B, mixed, None),
+            PASSWORD_COLUMNS,
+            ("Alpha", "ok", TENANT_A, agreed, None, None, None),
+            ("beta corp", "ok", TENANT_B, mixed, True, False, None),
         ]
     }
     assert [
@@ -1681,28 +1721,45 @@ def test_password_expiration_shows_each_tenants_policy_from_its_verified_managed
         for r in caplog.records
         if r.filename == PASSWORD_EXPIRATION.name
     ] == [
-        ("INFO", "Password expiration: Set passwords to never expire"),
-        ("INFO", f"Password expiration: {mixed}"),
+        (
+            "INFO",
+            f"Password expiration: {agreed}. OnPremisesSyncEnabled is None. "
+            "CloudPasswordPolicyForPasswordSyncedUsersEnabled is None.",
+        ),
+        (
+            "INFO",
+            f"Password expiration: {mixed}. OnPremisesSyncEnabled is True. "
+            "CloudPasswordPolicyForPasswordSyncedUsersEnabled is False.",
+        ),
     ]
-    # Each tenant is asked for the least privileged scope that reads domains.
+    # Each tenant is asked for the least privileged scope for each read.
     assert (
         GRAPH_CLI_CLIENT_ID,
-        ("https://graph.microsoft.com/Domain.Read.All",),
+        (
+            "https://graph.microsoft.com/Domain.Read.All",
+            "https://graph.microsoft.com/User.Read",
+            "https://graph.microsoft.com/OnPremDirectorySynchronization.Read.All",
+        ),
     ) in fake_msal.silent_calls(TENANT_A)
 
 
 def test_password_expiration_goes_on_after_a_tenant_error(
     fake_msal: FakeMsal, password_expiration: Any, tmp_path: Path
 ) -> None:
-    domains = {TENANT_B: [_domain("beta.onmicrosoft.com", 90)]}
+    domains = {
+        TENANT_A: [_domain("alpha.onmicrosoft.com", 90)],
+        TENANT_B: [_domain("beta.onmicrosoft.com", 90)],
+    }
+    sync = {TENANT_A: (True, True), TENANT_B: (True, True)}
+    transport = _password_services(domains, sync, refused=TENANT_A)
 
-    assert _run_all(password_expiration, _domain_services(domains, refused=TENANT_A)) == 1
+    assert _run_all(password_expiration, transport) == 1
 
     (path,) = (tmp_path / "reports").iterdir()
     alpha, beta = _sheets(path)["Tenants"][1:]
-    assert alpha[:4] == ("Alpha", "error", TENANT_A, None)
-    assert "403 Authorization_RequestDenied" in alpha[4]
-    assert beta == ("beta corp", "ok", TENANT_B, "90 days", None)
+    assert alpha[:6] == ("Alpha", "error", TENANT_A, None, None, None)
+    assert "403 Authorization_RequestDenied" in alpha[6]
+    assert beta == ("beta corp", "ok", TENANT_B, "90 days (beta.onmicrosoft.com)", True, True, None)
 
 
 def test_password_expiration_workbook_lists_the_tenants_that_failed(
@@ -1710,19 +1767,24 @@ def test_password_expiration_workbook_lists_the_tenants_that_failed(
 ) -> None:
     password_expiration.report(
         [
-            TenantResult(Tenant(TENANT_A, "Alpha"), "ok", "90 days"),
+            TenantResult(
+                Tenant(TENANT_A, "Alpha"),
+                "ok",
+                _password_result("90 days (alpha.example)", True, False),
+            ),
             TenantResult(Tenant(TENANT_B, "beta corp"), "auth_failed", error="AADSTS65001"),
         ]
     )
     (path,) = (tmp_path / "reports").iterdir()
     sheet = load_workbook(path)["Tenants"]
-    assert list(sheet.iter_rows(min_row=2, values_only=True)) == [
-        ("Alpha", "ok", TENANT_A, "90 days", None),
-        ("beta corp", "auth_failed", TENANT_B, None, "AADSTS65001"),
+    assert list(sheet.iter_rows(values_only=True)) == [
+        PASSWORD_COLUMNS,
+        ("Alpha", "ok", TENANT_A, "90 days (alpha.example)", True, False, None),
+        ("beta corp", "auth_failed", TENANT_B, None, None, None, "AADSTS65001"),
     ]
     assert sheet.freeze_panes == "A2"
     (table,) = sheet.tables.values()
-    assert table.ref == "A1:E3"
+    assert table.ref == "A1:G3"
     assert table.tableStyleInfo is not None
     assert table.tableStyleInfo.name == "TableStyleMedium8"
     _assert_consolas(path)
@@ -1739,7 +1801,8 @@ def test_password_expiration_writes_no_workbook_when_no_tenant_ran(
 def test_password_expiration_keeps_an_earlier_workbook(
     tmp_path: Path, password_expiration: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    results = [TenantResult(Tenant(TENANT_A, "Alpha"), "ok", "90 days")]
+    result = _password_result("90 days (alpha.example)", None, None)
+    results = [TenantResult(Tenant(TENANT_A, "Alpha"), "ok", result)]
     password_expiration.report(results)
     (first,) = (tmp_path / "reports").iterdir()
     earlier = first.read_bytes()

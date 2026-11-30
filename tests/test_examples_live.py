@@ -219,6 +219,8 @@ def test_password_expiration_shows_a_policy_for_every_tenant(
     rows = list(load_workbook(workbook)["Tenants"].iter_rows(min_row=2, values_only=True))
     assert rows
     assert {row[1] for row in rows} == {"ok"}
-    # One policy for the tenant, or each policy with its domains where they differ.
-    shape = rf"{POLICY}|{POLICY} \(.+\)(; {POLICY} \(.+\))+"
+    # Each policy, with its domains.
+    shape = rf"{POLICY} \(.+\)(; {POLICY} \(.+\))*"
     assert all(re.fullmatch(shape, str(row[3])) for row in rows), [row[3] for row in rows]
+    # OnPremisesSyncEnabled, then CloudPasswordPolicyForPasswordSyncedUsersEnabled.
+    assert {value for row in rows for value in row[4:6]} <= {True, False, None}

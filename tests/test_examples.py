@@ -166,10 +166,10 @@ def test_password_expiration_policy_reads_graphs_value(days: int | None, expecte
     assert load_script(PASSWORD_EXPIRATION).policy(days) == expected
 
 
-def test_password_expiration_summary_is_the_policy_when_every_domain_has_it() -> None:
+def test_password_expiration_summary_lists_the_domains_even_when_they_agree() -> None:
     module = load_script(PASSWORD_EXPIRATION)
     policies = {"contoso.onmicrosoft.com": "90 days", "contoso.com": "90 days"}
-    assert module.summary(policies) == "90 days"
+    assert module.summary(policies) == "90 days (contoso.com, contoso.onmicrosoft.com)"
 
 
 def test_password_expiration_summary_lists_each_policy_with_its_domains_sorted() -> None:

@@ -5,34 +5,45 @@
 #   "xlsxwriter>=3.3.4",
 # ]
 # ///
-"""Example script: the password expiration policy in each tenant.
+"""Example script: the password expiration policy and on-prem sync settings in each tenant.
 
 Shows the admin center's password expiration policy (Settings > Org settings > Security &
-privacy > Password expiration policy): a number of days, or "Set passwords to never
-expire"::
+privacy > Password expiration policy) for each domain, as a number of days or "Set passwords
+to never expire". It also shows whether the tenant syncs users from on-prem Active
+Directory::
 
     uv run password_expiration.py --include all
     uv run password_expiration.py --include all --output reports
 
 The admin center saves the policy on each managed domain, as Graph's
 ``passwordValidityPeriodInDays``. ``run()`` reads it from every verified, managed domain and
-logs it. When the domains disagree, the log line and the workbook list each policy with its
-domains. Domains disagree when one was added, or converted from federated to managed, after
-the policy was last saved. That domain keeps the default until the policy is saved again.
-A domain where Graph returns no value shows "Not set". Graph documents 90 days for that
-case. Unverified domains are left out, because no user name can end in one. Federated
-domains are left out, because the policy does not apply to their users.
+lists each policy with its domains, such as::
 
-After the last tenant, ``report()`` writes one workbook with a row per tenant, failed ones
-included. A workbook never replaces another: where its name is taken, it gets the first free
-``_2``, ``_3``, and so on.
+    Not set (ad.contoso.com); Set passwords to never expire (contoso.com, contoso.org)
 
-This is the tenant's policy only. A user whose ``passwordPolicies`` include
+Domains can disagree when one was added, or converted from federated to managed, after the
+policy was last saved. That domain keeps the default until the policy is saved again. A
+domain where Graph returns no value shows "Not set". Graph documents 90 days for that case.
+Unverified domains are left out, because no user name can end in one. Federated domains are
+left out, because the policy does not apply to their users.
+
+The policy usually does not cover users synced from on-prem. ``OnPremisesSyncEnabled`` is
+True where the tenant syncs users from on-prem, False where it did and has stopped, and blank
+where it never has. With password hash sync, Entra Connect sets each synced user's cloud
+password to never expire, unless ``CloudPasswordPolicyForPasswordSyncedUsersEnabled`` is
+True. After that setting is turned on, each synced user gets the policy at their next on-prem
+password change. With pass-through authentication or federation, on-prem Active Directory
+checks the password, so its own policy applies. A user whose ``passwordPolicies`` include
 ``DisablePasswordExpiration`` has a password that never expires, whatever the policy says.
 
-Reading asks each tenant for ``Domain.Read.All``, or ``Directory.Read.All`` where that is the
-one granted. The GDAP role must also allow reading domains, as Directory Readers or Global
-Reader does.
+Each tenant gets a log line. After the last tenant, ``report()`` writes one workbook with a
+row per tenant, failed ones included. A workbook never replaces another: where its name is
+taken, it gets the first free ``_2``, ``_3``, and so on.
+
+Each tenant must grant ``Domain.Read.All`` or ``Directory.Read.All``, ``User.Read`` or a
+scope that includes it, and ``OnPremDirectorySynchronization.Read.All``. The GDAP role must
+include Global Administrator. Microsoft documents it as the only role that can read
+``CloudPasswordPolicyForPasswordSyncedUsersEnabled``.
 """
 
 from __future__ import annotations
@@ -52,8 +63,13 @@ logger = logging.getLogger(__name__)
 
 CLIENTS = ["graph"]
 
-# Read access to domains: either scope will do, the first preferred.
-SCOPES: list[str | tuple[str, ...]] = [("Domain.Read.All", "Directory.Read.All")]
+# In a tuple, any one scope will do, the first preferred. In order: the domains, the
+# organization (onPremisesSyncEnabled), and the on-prem sync settings.
+SCOPES: list[str | tuple[str, ...]] = [
+    ("Domain.Read.All", "Directory.Read.All"),
+    ("User.Read", "Organization.Read.All", "Directory.Read.All"),
+    "OnPremDirectorySynchronization.Read.All",
+]
 
 # A report only reads, so one tenant's error is no reason to stop the others.
 CONTINUE_ON_ERROR = True
@@ -62,14 +78,21 @@ CONTINUE_ON_ERROR = True
 OUT_DIR = Path()
 
 # What the policy needs from each domain.
-PROPERTIES = "id,isVerified,authenticationType,passwordValidityPeriodInDays"
+DOMAIN_PROPERTIES = "id,isVerified,authenticationType,passwordValidityPeriodInDays"
 
 # The passwordValidityPeriodInDays Graph returns for a domain set to never expire: the largest
 # 32-bit signed integer.
 NEVER_EXPIRE = 2147483647
 
+# What run() returns for a tenant, in the workbook's column order.
+RESULT_COLUMNS = [
+    "PasswordExpiration",
+    "OnPremisesSyncEnabled",
+    "CloudPasswordPolicyForPasswordSyncedUsersEnabled",
+]
+
 # The workbook's columns, in order.
-COLUMNS = ["Tenant", "Status", "TenantId", "PasswordExpiration", "Error"]
+COLUMNS = ["Tenant", "Status", "TenantId", *RESULT_COLUMNS, "Error"]
 
 # Output files are named this, then today's date.
 FILE_STEM = "PasswordExpiration"
@@ -79,24 +102,42 @@ FONT = "Consolas"
 FONT_SIZE = 11
 
 
-def run(ctx: TenantContext) -> str:
-    """Read the password expiration policy of every verified, managed domain in the tenant.
+def run(ctx: TenantContext) -> dict[str, Any]:
+    """Read the tenant's password expiration policy and its on-prem sync settings.
 
     Args:
         ctx: The tenant context supplied by the runner.
 
     Returns:
-        The policy, as :func:`summary` writes it.
+        One value per name in :data:`RESULT_COLUMNS`. ``PasswordExpiration`` is every
+        verified, managed domain's policy, as :func:`summary` writes it. The other two are
+        Graph's values, or None where Graph returns none.
     """
-    domains = ctx.graph.get_all("/domains", params={"$select": PROPERTIES})
+    domains = ctx.graph.get_all("/domains", params={"$select": DOMAIN_PROPERTIES})
     policies = {
         str(domain["id"]): policy(domain.get("passwordValidityPeriodInDays"))
         for domain in domains
         if domain.get("isVerified") and domain.get("authenticationType") == "Managed"
     }
-    text = summary(policies)
-    logger.info("Password expiration: %s", text)
-    return text
+    (organization,) = ctx.graph.get_all(
+        "/organization", params={"$select": "onPremisesSyncEnabled"}
+    )
+    syncs = ctx.graph.get_all(
+        "/directory/onPremisesSynchronization", params={"$select": "features"}
+    )
+    # Graph documents one sync object per tenant. Where it returns none, the setting is None.
+    features = (syncs[0].get("features") or {}) if syncs else {}
+    values = [
+        summary(policies),
+        organization.get("onPremisesSyncEnabled"),
+        features.get("cloudPasswordPolicyForPasswordSyncedUsersEnabled"),
+    ]
+    logger.info(
+        "Password expiration: %s. OnPremisesSyncEnabled is %s. "
+        "CloudPasswordPolicyForPasswordSyncedUsersEnabled is %s.",
+        *values,
+    )
+    return dict(zip(RESULT_COLUMNS, values, strict=True))
 
 
 def report(results: list[TenantResult]) -> None:
@@ -104,7 +145,7 @@ def report(results: list[TenantResult]) -> None:
 
     Args:
         results: Every tenant's result, in run order. A tenant that failed has its status
-            and error, and a blank ``PasswordExpiration``.
+            and error, and a blank cell for each name in :data:`RESULT_COLUMNS`.
     """
     if not results:
         print("No tenants ran; no workbook written.")
@@ -114,7 +155,7 @@ def report(results: list[TenantResult]) -> None:
             result.tenant.display_name,
             result.status,
             result.tenant.tenant_id,
-            result.result if isinstance(result.result, str) else None,
+            *_cells(result),
             result.error,
         ]
         for result in results
@@ -181,21 +222,31 @@ def summary(policies: Mapping[str, str]) -> str:
         policies: Domain name to that domain's policy, as :func:`policy` writes it.
 
     Returns:
-        The policy, when every domain has the same one. Otherwise each policy, then its
-        domains in parentheses, separated by semicolons, such as
+        Each policy, then its domains in parentheses, separated by semicolons, such as
         ``90 days (contoso.com); Set passwords to never expire (contoso.onmicrosoft.com)``.
+        A tenant whose domains all have one policy gets it once, with every domain.
         Policies and domains are sorted.
     """
     domains: dict[str, list[str]] = {}
     for domain, text in policies.items():
         domains.setdefault(text, []).append(domain)
-    if len(domains) == 1:
-        (text,) = domains
-        return text
     return "; ".join(
         f"{text} ({', '.join(sorted(names, key=str.casefold))})"
         for text, names in sorted(domains.items())
     )
+
+
+def _cells(result: TenantResult) -> list[Any]:
+    """Return one tenant's cell for each name in :data:`RESULT_COLUMNS`.
+
+    Args:
+        result: The tenant's result.
+
+    Returns:
+        The values run() returned, in column order. All are None for a tenant that failed.
+    """
+    values = result.result if isinstance(result.result, dict) else {}
+    return [values.get(column) for column in RESULT_COLUMNS]
 
 
 def _create(stem: str, suffix: str) -> tuple[Path, BinaryIO]:
@@ -230,7 +281,7 @@ if __name__ == "__main__":
     from m365_gdap_runner import add_arguments, main
 
     parser = argparse.ArgumentParser(
-        description="Show the password expiration policy in each tenant."
+        description="Show the password expiration policy and on-prem sync settings in each tenant."
     )
     parser.add_argument(
         "-o",
