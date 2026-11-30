@@ -279,7 +279,7 @@ class PartnerSession:
     @property
     def partner_tenant_id(self) -> str:
         """The partner tenant's GUID."""
-        return self.auth.tenant.id
+        return self.auth.tenant.guid
 
     @property
     def cloud_name(self) -> str:

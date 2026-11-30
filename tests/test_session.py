@@ -971,7 +971,11 @@ def cache_files(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Path | None]
     """
     asked: list[tuple[str, Path | None]] = []
 
-    def build_cache(kind: str, cache_path: str | Path | None = None) -> object:
+    def build_cache(
+        kind: str,
+        cache_path: str | Path | None = None,
+        cache_reminder: str | Path | None = None,
+    ) -> object:
         asked.append((kind, None if cache_path is None else Path(cache_path)))
         return azure_auth_cache.build_cache("memory")
 

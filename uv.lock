@@ -97,8 +97,8 @@ wheels = [
 
 [[package]]
 name = "azure-auth"
-version = "0.10.0"
-source = { git = "https://github.com/DrollRobot/azure-auth.git?tag=v0.10.0#fc932693a76dc7235e8d43285ef4094a6f092e7b" }
+version = "0.14.0"
+source = { git = "https://github.com/DrollRobot/azure-auth.git?tag=v0.14.0#3a673b5557006575bef2a06c22bb66a35117ffa5" }
 dependencies = [
     { name = "azure-core" },
     { name = "cryptography" },
@@ -959,7 +959,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "azure-auth", git = "https://github.com/DrollRobot/azure-auth.git?tag=v0.10.0" },
+    { name = "azure-auth", git = "https://github.com/DrollRobot/azure-auth.git?tag=v0.14.0" },
     { name = "httpx2", specifier = ">=2.16.0,<3" },
     { name = "openpyxl", specifier = ">=3.1.5,<4" },
     { name = "platformdirs", specifier = ">=4.3,<5" },
