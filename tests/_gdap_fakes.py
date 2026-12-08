@@ -6,7 +6,9 @@ contexts ``get_tenant_context()`` returns, the Graph and Exchange clients) is re
 
 Fake access tokens are unsigned JWTs whose ``tid`` claim is the tenant they were issued
 for, so a fake service can tell which tenant a request is for from its bearer token, and
-azure-auth's Exchange client can read the tenant GUID out of it the way it does live.
+azure-auth's Exchange client can read the tenant GUID out of it the way it does live. Their
+``oid`` claim is :data:`USER_OID` in every tenant, as a GDAP token carries the partner
+account's own object ID.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ TENANT_A = "aaaaaaaa-0000-0000-0000-00000000000a"
 TENANT_B = "bbbbbbbb-0000-0000-0000-00000000000b"
 TENANT_C = "cccccccc-0000-0000-0000-00000000000c"
 USER = "admin@partner.example"
+# The object ID every fake access token carries as its oid claim.
+USER_OID = "0b0b0b0b-0000-0000-0000-0000000000b0"
 # An account of a tenant the partner has no GDAP relationship with.
 GAMMA_ADMIN = "admin@gamma.example"
 
@@ -121,12 +125,14 @@ def _b64(value: dict[str, Any]) -> str:
 
 
 def fake_access(tenant_id: str, scp: str | None = None) -> str:
-    """Return the fake access token for a tenant: an unsigned JWT with a ``tid`` claim.
+    """Return a tenant's fake access token: an unsigned JWT with ``tid`` and ``oid`` claims.
 
     With *scp*, the token also carries it, the scopes granted there, space-separated. Without
     it, azure-auth cannot tell what the tenant has granted and asks for the scopes anyway.
     """
-    claims = {"tid": tenant_id} if scp is None else {"tid": tenant_id, "scp": scp}
+    claims = {"tid": tenant_id, "oid": USER_OID}
+    if scp is not None:
+        claims["scp"] = scp
     return f"{_b64({'alg': 'none'})}.{_b64(claims)}.signature"
 
 
