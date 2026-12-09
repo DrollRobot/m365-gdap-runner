@@ -116,7 +116,7 @@ OUT_DIR = Path()
 FILE_STEM = "ExchangeMessageTrace"
 
 # The counts workbook's columns, in order, below the title row.
-COLUMNS = ["Tenant", "TenantId", "Status", "Records", "Error"]
+COLUMNS = ["Tenant", "TenantId", "Status", "Records"]
 
 # The records workbook's first columns. A column for each property of the records follows.
 RECORD_COLUMNS = ["Tenant", "Domain"]
@@ -155,7 +155,8 @@ def report(results: list[TenantResult]) -> None:
 
     Args:
         results: Every tenant's result, in run order. A tenant that failed has its status
-            and error, and a blank count, and no records.
+            and error in its Status cell, as :func:`_status` writes them, a blank count, and
+            no records.
     """
     if not results:
         print("No tenants ran; no workbook written.")
@@ -164,9 +165,8 @@ def report(results: list[TenantResult]) -> None:
         [
             result.tenant.display_name,
             result.tenant.tenant_id,
-            result.status,
+            _status(result),
             len(result.result) if isinstance(result.result, list) else None,
-            result.error,
         ]
         for result in results
     ]
@@ -191,6 +191,19 @@ def report(results: list[TenantResult]) -> None:
         for tenant, domain, record in matches
     ]
     _write_workbook(f"{FILE_STEM}Records", "Records", [*RECORD_COLUMNS, *properties], rows)
+
+
+def _status(result: TenantResult) -> str:
+    """Return a tenant's Status cell.
+
+    Args:
+        result: The tenant's result.
+
+    Returns:
+        Its status, such as ``ok``, and where it has an error, a colon and the error after it,
+        such as ``auth_failed: AADSTS50020 ...``.
+    """
+    return f"{result.status}: {result.error}" if result.error else result.status
 
 
 def _write_workbook(stem: str, name: str, columns: list[str], rows: list[list[Any]]) -> None:

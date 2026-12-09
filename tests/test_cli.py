@@ -541,8 +541,8 @@ def test_runs_the_graph_example_and_its_report(
     (workbook,) = tmp_path.glob("*.xlsx")
     assert capsys.readouterr().out == f"Wrote {workbook}\n"
     assert list(load_workbook(workbook)["Tenants"].iter_rows(min_row=3, values_only=True)) == [
-        ("Alpha", TENANT_A, "ok", 1, None),
-        ("beta corp", TENANT_B, "ok", 1, None),
+        ("Alpha", TENANT_A, "ok", 1),
+        ("beta corp", TENANT_B, "ok", 1),
     ]
     assert fake_msal.interactive_calls == 1
 

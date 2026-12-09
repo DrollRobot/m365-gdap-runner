@@ -171,10 +171,10 @@ def test_message_trace_sends_the_filter_and_the_size_and_writes_json_and_a_count
     assert capsys.readouterr().out == f"Wrote {workbook}\nWrote {records_workbook}\n"
     assert sheets(workbook) == {
         "Tenants": [
-            (TRACE_FILTER, None, None, None, None),
-            ("Tenant", "TenantId", "Status", "Records", "Error"),
-            ("Alpha", TENANT_A, "ok", 3, None),
-            ("beta corp", TENANT_B, "ok", 0, None),
+            (TRACE_FILTER, None, None, None),
+            ("Tenant", "TenantId", "Status", "Records"),
+            ("Alpha", TENANT_A, "ok", 3),
+            ("beta corp", TENANT_B, "ok", 0),
         ]
     }
     assert sorted(r.getMessage() for r in caplog.records if r.filename == MESSAGE_TRACE.name) == [
@@ -234,8 +234,8 @@ def test_message_trace_falls_back_to_the_older_cmdlet_on_a_403(
     ]
     assert json.loads(_trace_output(tmp_path, "Alpha").read_text(encoding="utf-8")) == held
     assert sheets(_trace_output(tmp_path))["Tenants"][2:] == [
-        ("Alpha", TENANT_A, "ok", 2, None),
-        ("beta corp", TENANT_B, "ok", 0, None),
+        ("Alpha", TENANT_A, "ok", 2),
+        ("beta corp", TENANT_B, "ok", 0),
     ]
     assert "Exchange refused Get-MessageTraceV2; trying Get-MessageTrace" in caplog.messages
 
@@ -264,10 +264,11 @@ def test_message_trace_error_names_both_cmdlets_when_both_are_refused(
     assert run_all(message_trace, _trace_services({}, [], refusals=refusals)) == 1
 
     alpha, beta = sheets(_trace_output(tmp_path))["Tenants"][2:]
-    assert alpha[:4] == ("Alpha", TENANT_A, "error", None)
-    assert "Exchange refused Get-MessageTraceV2 with a 403" in alpha[4]
-    assert reason in alpha[4]
-    assert beta == ("beta corp", TENANT_B, "ok", 0, None)
+    assert (alpha[0], alpha[1], alpha[3]) == ("Alpha", TENANT_A, None)
+    assert alpha[2].startswith("error: ")
+    assert "Exchange refused Get-MessageTraceV2 with a 403" in alpha[2]
+    assert reason in alpha[2]
+    assert beta == ("beta corp", TENANT_B, "ok", 0)
 
 
 @pytest.mark.integration
@@ -286,8 +287,9 @@ def test_message_trace_does_not_fall_back_on_any_other_error(
 
     assert TRACE_V1 not in {cmdlet for _, cmdlet, _ in queries}
     alpha, _ = sheets(_trace_output(tmp_path))["Tenants"][2:]
-    assert alpha[:3] == ("Alpha", TENANT_A, "error")
-    assert "Exchange refused" not in alpha[4]
+    assert alpha[:2] == ("Alpha", TENANT_A)
+    assert alpha[2].startswith("error: ")
+    assert "Exchange refused" not in alpha[2]
 
 
 @pytest.mark.integration
@@ -301,9 +303,11 @@ def test_message_trace_reports_a_filter_that_is_not_json(
 
     assert not queries
     alpha, beta = sheets(_trace_output(tmp_path))["Tenants"][2:]
-    assert alpha[:4] == ("Alpha", TENANT_A, "error", None)
-    assert beta[:4] == ("beta corp", TENANT_B, "error", None)
-    assert "Expecting value" in alpha[4]
+    assert (alpha[0], alpha[1], alpha[3]) == ("Alpha", TENANT_A, None)
+    assert (beta[0], beta[1], beta[3]) == ("beta corp", TENANT_B, None)
+    assert alpha[2].startswith("error: ")
+    assert beta[2].startswith("error: ")
+    assert "Expecting value" in alpha[2]
 
 
 @pytest.mark.integration
@@ -317,9 +321,10 @@ def test_message_trace_report_goes_on_after_a_tenant_error(
     assert run_all(message_trace, transport) == 1
 
     alpha, beta = sheets(_trace_output(tmp_path))["Tenants"][2:]
-    assert alpha[:4] == ("Alpha", TENANT_A, "error", None)
-    assert "The interval between StartDate and EndDate is too long." in alpha[4]
-    assert beta == ("beta corp", TENANT_B, "ok", 1, None)
+    assert (alpha[0], alpha[1], alpha[3]) == ("Alpha", TENANT_A, None)
+    assert alpha[2].startswith("error: ")
+    assert "The interval between StartDate and EndDate is too long." in alpha[2]
+    assert beta == ("beta corp", TENANT_B, "ok", 1)
     assert not _trace_output(tmp_path, "Alpha").exists()
 
 
@@ -445,16 +450,16 @@ def test_message_trace_workbook_has_the_filter_title_and_a_table_below_it(
     assert sheet["A1"].value == TRACE_FILTER
     assert sheet["A1"].font.b
     assert (sheet["A1"].font.sz, sheet["B3"].font.sz) == (20, 11)
-    # The title is in A1 alone, and runs on across B1:E1, which stay empty.
+    # The title is in A1 alone, and runs on across B1:D1, which stay empty.
     assert not sheet.merged_cells.ranges
-    assert [cell.value for cell in sheet[1][1:]] == [None] * 4
+    assert [cell.value for cell in sheet[1][1:]] == [None] * 3
     assert list(sheet.iter_rows(min_row=3, values_only=True)) == [
-        ("Alpha", TENANT_A, "ok", 2, None),
-        ("beta corp", TENANT_B, "auth_failed", None, "AADSTS65001"),
+        ("Alpha", TENANT_A, "ok", 2),
+        ("beta corp", TENANT_B, "auth_failed: AADSTS65001", None),
     ]
     assert sheet.freeze_panes == "A3"
     (table,) = sheet.tables.values()
-    assert table.ref == "A2:E4"
+    assert table.ref == "A2:D4"
     assert table.tableStyleInfo is not None
     assert table.tableStyleInfo.name == "TableStyleMedium8"
     assert_consolas(_trace_output(tmp_path))
@@ -714,8 +719,8 @@ def test_message_trace_reports_what_exchange_refuses(
 ) -> None:
     code, rows, records = _run_trace(monkeypatch, tmp_path, _window(days=11))
     assert code == 1
-    assert {row[2] for row in rows} == {"error"}
-    assert all("can't be longer than 10 days" in row[4] for row in rows)
+    assert all(row[2].startswith("error: ") for row in rows), rows
+    assert all("can't be longer than 10 days" in row[2] for row in rows)
     assert records == []
 
 
@@ -728,5 +733,5 @@ def test_message_trace_reports_one_date_without_the_other(
     start = {"StartDate": _window()["StartDate"]}
     code, rows, records = _run_trace(monkeypatch, tmp_path, start)
     assert code == 1
-    assert {row[2] for row in rows} == {"error"}
+    assert all(row[2].startswith("error: ") for row in rows), rows
     assert records == []

@@ -62,7 +62,7 @@ FILE_STEM = "PurviewUalEnabled"
 SETTINGS = ["UnifiedAuditLogIngestionEnabled", "AuditDisabled"]
 
 # The workbook's columns, in order.
-COLUMNS = ["Tenant", "TenantId", "Status", *SETTINGS, "Error"]
+COLUMNS = ["Tenant", "TenantId", "Status", *SETTINGS]
 
 # The workbook's font, and its size in points.
 FONT = "Consolas"
@@ -102,7 +102,7 @@ def report(results: list[TenantResult]) -> None:
 
     Args:
         results: Every tenant's result, in run order. A tenant that failed has its status
-            and error, and blank settings.
+            and error in its Status cell, as :func:`_status` writes them, and blank settings.
     """
     if not results:
         print("No tenants ran; no workbook written.")
@@ -114,9 +114,8 @@ def report(results: list[TenantResult]) -> None:
             [
                 result.tenant.display_name,
                 result.tenant.tenant_id,
-                result.status,
+                _status(result),
                 *(settings.get(name) for name in SETTINGS),
-                result.error,
             ]
         )
     options = {
@@ -155,6 +154,19 @@ def report(results: list[TenantResult]) -> None:
     with file:
         file.write(data.getvalue())
     print(f"Wrote {path}")
+
+
+def _status(result: TenantResult) -> str:
+    """Return a tenant's Status cell.
+
+    Args:
+        result: The tenant's result.
+
+    Returns:
+        Its status, such as ``ok``, and where it has an error, a colon and the error after it,
+        such as ``auth_failed: AADSTS50020 ...``.
+    """
+    return f"{result.status}: {result.error}" if result.error else result.status
 
 
 def _create(stem: str, suffix: str) -> tuple[Path, BinaryIO]:

@@ -139,7 +139,7 @@ def report(results: list[TenantResult]) -> None:
 
     Args:
         results: Every tenant's result, in run order. A tenant that failed has its status
-            and blank app cells.
+            and error in its Status cell, as :func:`_status` writes them, and blank app cells.
     """
     if not results:
         print("No tenants ran; nothing written.")
@@ -150,7 +150,7 @@ def report(results: list[TenantResult]) -> None:
     rows = [
         [
             result.tenant.display_name,
-            result.status,
+            _status(result),
             result.tenant.tenant_id,
             *(row.get(name) for name in names),
         ]
@@ -236,6 +236,19 @@ def pattern(text: str) -> re.Pattern[str]:
         raise argparse.ArgumentTypeError(
             f"not a valid regular expression: {text!r} ({exc})"
         ) from exc
+
+
+def _status(result: TenantResult) -> str:
+    """Return a tenant's Status cell.
+
+    Args:
+        result: The tenant's result.
+
+    Returns:
+        Its status, such as ``ok``, and where it has an error, a colon and the error after it,
+        such as ``auth_failed: AADSTS50020 ...``.
+    """
+    return f"{result.status}: {result.error}" if result.error else result.status
 
 
 def _cells(result: TenantResult) -> dict[str, str]:

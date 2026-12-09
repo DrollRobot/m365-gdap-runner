@@ -49,7 +49,6 @@ PASSWORD_COLUMNS = (
     "PasswordExpiration",
     "OnPremisesSyncEnabled",
     "CloudPasswordPolicyForPasswordSyncedUsersEnabled",
-    "Error",
 )
 
 
@@ -166,8 +165,8 @@ def test_password_expiration_shows_each_tenants_policy_and_sync_settings(
     assert sheets(path) == {
         "Tenants": [
             PASSWORD_COLUMNS,
-            ("Alpha", "ok", TENANT_A, agreed, None, None, None),
-            ("beta corp", "ok", TENANT_B, mixed, True, False, None),
+            ("Alpha", "ok", TENANT_A, agreed, None, None),
+            ("beta corp", "ok", TENANT_B, mixed, True, False),
         ]
     }
     assert [
@@ -212,9 +211,10 @@ def test_password_expiration_goes_on_after_a_tenant_error(
 
     (path,) = (tmp_path / "reports").iterdir()
     alpha, beta = sheets(path)["Tenants"][1:]
-    assert alpha[:6] == ("Alpha", "error", TENANT_A, None, None, None)
-    assert "403 Authorization_RequestDenied" in alpha[6]
-    assert beta == ("beta corp", "ok", TENANT_B, "90 days (beta.onmicrosoft.com)", True, True, None)
+    assert (alpha[0], *alpha[2:]) == ("Alpha", TENANT_A, None, None, None)
+    assert alpha[1].startswith("error: ")
+    assert "403 Authorization_RequestDenied" in alpha[1]
+    assert beta == ("beta corp", "ok", TENANT_B, "90 days (beta.onmicrosoft.com)", True, True)
 
 
 @pytest.mark.integration
@@ -235,12 +235,12 @@ def test_password_expiration_workbook_lists_the_tenants_that_failed(
     sheet = load_workbook(path)["Tenants"]
     assert list(sheet.iter_rows(values_only=True)) == [
         PASSWORD_COLUMNS,
-        ("Alpha", "ok", TENANT_A, "90 days (alpha.example)", True, False, None),
-        ("beta corp", "auth_failed", TENANT_B, None, None, None, "AADSTS65001"),
+        ("Alpha", "ok", TENANT_A, "90 days (alpha.example)", True, False),
+        ("beta corp", "auth_failed: AADSTS65001", TENANT_B, None, None, None),
     ]
     assert sheet.freeze_panes == "A2"
     (table,) = sheet.tables.values()
-    assert table.ref == "A1:G3"
+    assert table.ref == "A1:F3"
     assert table.tableStyleInfo is not None
     assert table.tableStyleInfo.name == "TableStyleMedium8"
     assert_consolas(path)

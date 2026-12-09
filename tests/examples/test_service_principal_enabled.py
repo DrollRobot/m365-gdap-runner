@@ -289,7 +289,7 @@ def test_sp_enabled_workbook_lists_failed_tenants_and_apps_that_share_a_name(
         # An app without a display name is shown by its app ID.
         ("Tenant", "Status", "TenantId", "app-3", "Backup"),
         ("Alpha", "ok", TENANT_A, "enabled", "disabled, enabled"),
-        ("beta corp", "auth_failed", TENANT_B, None, None),
+        ("beta corp", "auth_failed: AADSTS65001", TENANT_B, None, None),
     ]
     assert sheet.freeze_panes == "A2"
     (table,) = sheet.tables.values()
@@ -351,7 +351,9 @@ def test_sp_enabled_report_goes_on_after_a_tenant_error(
     assert run_all(sp_enabled, _refused_in_alpha(_sp_services(apps, []))) == 1
 
     alpha, beta = sheets(_output(tmp_path))["Tenants"][1:]
-    assert alpha == ("Alpha", "error", TENANT_A, None)
+    assert (alpha[0], *alpha[2:]) == ("Alpha", TENANT_A, None)
+    assert alpha[1].startswith("error: ")
+    assert "403 Authorization_RequestDenied" in alpha[1]
     assert beta == ("beta corp", "ok", TENANT_B, "enabled")
 
 
@@ -366,7 +368,10 @@ def test_sp_enabled_disable_goes_on_after_a_tenant_error(
     assert run_all(sp_enabled, _refused_in_alpha(_sp_services(apps, patches))) == 1
 
     rows = sheets(_output(tmp_path))["Tenants"][1:]
-    assert [(row[0], row[1]) for row in rows] == [("Alpha", "error"), ("beta corp", "ok")]
+    assert [(row[0], row[1].split(":")[0]) for row in rows] == [
+        ("Alpha", "error"),
+        ("beta corp", "ok"),
+    ]
     assert rows[1][3] == "disabled"
     assert [(bearer_tenant(p), p.url.path) for p in patches] == [
         (TENANT_B, "/v1.0/servicePrincipals/sp-b1")
@@ -401,10 +406,10 @@ def test_sp_enabled_delete_goes_on_after_a_tenant_refuses_one(
     assert [(bearer_tenant(r), r.url.path) for r in changes] == [
         (TENANT_B, "/v1.0/servicePrincipals/sp-b1")
     ]
-    assert sheets(_output(tmp_path))["Tenants"][1:] == [
-        ("Alpha", "error", TENANT_A, None),
-        ("beta corp", "ok", TENANT_B, "deleted"),
-    ]
+    alpha, beta = sheets(_output(tmp_path))["Tenants"][1:]
+    assert (alpha[0], *alpha[2:]) == ("Alpha", TENANT_A, None)
+    assert alpha[1].startswith("error: ")
+    assert beta == ("beta corp", "ok", TENANT_B, "deleted")
 
 
 @pytest.mark.unit

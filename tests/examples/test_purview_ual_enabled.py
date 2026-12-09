@@ -127,10 +127,9 @@ def test_purview_ual_enabled_example_writes_one_workbook_for_every_tenant(
                 "Status",
                 "UnifiedAuditLogIngestionEnabled",
                 "AuditDisabled",
-                "Error",
             ),
-            ("Alpha", TENANT_A, "ok", True, False, None),
-            ("beta corp", TENANT_B, "ok", False, True, None),
+            ("Alpha", TENANT_A, "ok", True, False),
+            ("beta corp", TENANT_B, "ok", False, True),
         ]
     }
     assert [
@@ -162,12 +161,12 @@ def test_purview_ual_enabled_workbook_lists_the_tenants_that_failed(
     (path,) = (tmp_path / "reports").iterdir()
     sheet = load_workbook(path)["Tenants"]
     assert list(sheet.iter_rows(min_row=2, values_only=True)) == [
-        ("Alpha", TENANT_A, "ok", False, True, None),
-        ("beta corp", TENANT_B, "auth_failed", None, None, "AADSTS65001"),
+        ("Alpha", TENANT_A, "ok", False, True),
+        ("beta corp", TENANT_B, "auth_failed: AADSTS65001", None, None),
     ]
     assert sheet.freeze_panes == "A2"
     (table,) = sheet.tables.values()
-    assert table.ref == "A1:F3"
+    assert table.ref == "A1:E3"
     assert table.tableStyleInfo is not None
     assert table.tableStyleInfo.name == "TableStyleMedium8"
 

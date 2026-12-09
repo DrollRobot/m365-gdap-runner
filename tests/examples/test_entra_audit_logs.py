@@ -147,10 +147,10 @@ def test_audit_logs_writes_json_per_tenant_with_matches_and_a_count_workbook(
     assert capsys.readouterr().out == f"Wrote {workbook}\n"
     assert sheets(workbook) == {
         "Tenants": [
-            (AUDIT_FILTER, None, None, None, None),
-            ("Tenant", "TenantId", "Status", "AuditEvents", "Error"),
-            ("Alpha", TENANT_A, "ok", 3, None),
-            ("beta corp", TENANT_B, "ok", 0, None),
+            (AUDIT_FILTER, None, None, None),
+            ("Tenant", "TenantId", "Status", "AuditEvents"),
+            ("Alpha", TENANT_A, "ok", 3),
+            ("beta corp", TENANT_B, "ok", 0),
         ]
     }
     # The filter goes on the first page; next links carry their own query.
@@ -210,9 +210,10 @@ def test_audit_logs_report_goes_on_after_a_tenant_error(
     assert run_all(audit_logs, httpx2.MockTransport(handler)) == 1
 
     alpha, beta = sheets(_audit_logs_output(tmp_path))["Tenants"][2:]
-    assert alpha[:4] == ("Alpha", TENANT_A, "error", None)
-    assert "allowed roles" in alpha[4]
-    assert beta == ("beta corp", TENANT_B, "ok", 1, None)
+    assert (alpha[0], alpha[1], alpha[3]) == ("Alpha", TENANT_A, None)
+    assert alpha[2].startswith("error: ")
+    assert "allowed roles" in alpha[2]
+    assert beta == ("beta corp", TENANT_B, "ok", 1)
 
 
 @pytest.mark.integration
@@ -229,16 +230,16 @@ def test_audit_logs_workbook_has_the_filter_title_and_a_table_below_it(
     assert sheet["A1"].value == AUDIT_FILTER
     assert sheet["A1"].font.b
     assert (sheet["A1"].font.sz, sheet["B3"].font.sz) == (20, 11)
-    # The title is in A1 alone, and runs on across B1:E1, which stay empty.
+    # The title is in A1 alone, and runs on across B1:D1, which stay empty.
     assert not sheet.merged_cells.ranges
-    assert [cell.value for cell in sheet[1][1:]] == [None] * 4
+    assert [cell.value for cell in sheet[1][1:]] == [None] * 3
     assert list(sheet.iter_rows(min_row=3, values_only=True)) == [
-        ("Alpha", TENANT_A, "ok", 2, None),
-        ("beta corp", TENANT_B, "auth_failed", None, "AADSTS65001"),
+        ("Alpha", TENANT_A, "ok", 2),
+        ("beta corp", TENANT_B, "auth_failed: AADSTS65001", None),
     ]
     assert sheet.freeze_panes == "A3"
     (table,) = sheet.tables.values()
-    assert table.ref == "A2:E4"
+    assert table.ref == "A2:D4"
     assert table.tableStyleInfo is not None
     assert table.tableStyleInfo.name == "TableStyleMedium8"
     assert_consolas(_audit_logs_output(tmp_path))

@@ -29,8 +29,8 @@ nothing excluded. A set that is the same as another is shown once.
 Each subscription gets a log line. After the last tenant, ``report()`` writes one workbook
 with a row per subscription, under a title row. A tenant with no subscriptions listed, or that
 failed, gets one row with blank subscription cells. A subscription whose permissions request
-fails has the error in its row's ``Error`` cell. A workbook never replaces another: where its
-name is taken, it gets the first free ``_2``, ``_3``, and so on.
+fails has ``error:`` and the error in its row's Status cell. A workbook never replaces another:
+where its name is taken, it gets the first free ``_2``, ``_3``, and so on.
 
 Every request only reads.
 """
@@ -80,7 +80,7 @@ PERMISSION_LISTS = {
 SUBSCRIPTION_COLUMNS = ["SubscriptionId", "SubscriptionName", *PERMISSION_LISTS.values()]
 
 # The workbook's columns, in order, below the title row.
-COLUMNS = ["Tenant", "TenantId", "Status", "Error", *SUBSCRIPTION_COLUMNS]
+COLUMNS = ["Tenant", "TenantId", "Status", *SUBSCRIPTION_COLUMNS]
 
 # The workbook's title row.
 TITLE = "Actions allowed on each Azure subscription"
@@ -186,21 +186,24 @@ def report(results: list[TenantResult]) -> None:
 
     Args:
         results: Every tenant's result, in run order. A tenant that failed, or that has no
-            subscriptions listed, gets one row with its status and error, and blank
-            subscription cells.
+            subscriptions listed, gets one row with its status and error in its Status cell,
+            as :func:`_status` writes them, and blank subscription cells. A subscription whose
+            permissions request failed has ``error:`` and the error as its Status.
     """
     if not results:
         print("No tenants ran; no workbook written.")
         return
     rows = []
     for result in results:
-        tenant = [result.tenant.display_name, result.tenant.tenant_id, result.status]
+        tenant = [result.tenant.display_name, result.tenant.tenant_id]
         found = result.result if isinstance(result.result, list) else []
         if not found:
-            rows.append([*tenant, result.error, *[None] * len(SUBSCRIPTION_COLUMNS)])
+            rows.append([*tenant, _status(result), *[None] * len(SUBSCRIPTION_COLUMNS)])
         for subscription in found:
+            error = subscription.get("Error")
+            status = f"error: {error}" if error else _status(result)
             cells = [subscription.get(column) for column in SUBSCRIPTION_COLUMNS]
-            rows.append([*tenant, result.error or subscription.get("Error"), *cells])
+            rows.append([*tenant, status, *cells])
     options = {
         # Every cell's font, unless its format says otherwise. With no font scheme, Excel shows
         # FONT itself, not the theme's font, Calibri.
@@ -254,6 +257,19 @@ def report(results: list[TenantResult]) -> None:
     with file:
         file.write(data.getvalue())
     print(f"Wrote {path}")
+
+
+def _status(result: TenantResult) -> str:
+    """Return a tenant's Status cell.
+
+    Args:
+        result: The tenant's result.
+
+    Returns:
+        Its status, such as ``ok``, and where it has an error, a colon and the error after it,
+        such as ``auth_failed: AADSTS50020 ...``.
+    """
+    return f"{result.status}: {result.error}" if result.error else result.status
 
 
 def _create(stem: str, suffix: str) -> tuple[Path, BinaryIO]:

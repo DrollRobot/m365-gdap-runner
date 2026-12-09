@@ -130,19 +130,19 @@ def report(results: list[TenantResult]) -> None:
 
     Args:
         results: Every tenant's result, in run order. A tenant that failed has its status
-            and error, and blank scope cells.
+            and error in its Status cell, as :func:`_status` writes them, and blank scope
+            cells.
     """
     if not results:
         print("No tenants ran; nothing written.")
         return
-    columns = ["Tenant", "Status", "TenantId", "HasScopes", "Missing", "Scopes", "Error"]
+    columns = ["Tenant", "Status", "TenantId", "HasScopes", "Missing", "Scopes"]
     rows = [
         [
             result.tenant.display_name,
-            result.status,
+            _status(result),
             result.tenant.tenant_id,
             *_cells(result),
-            result.error,
         ]
         for result in results
     ]
@@ -198,6 +198,19 @@ def report(results: list[TenantResult]) -> None:
         with file:
             file.write(json.dumps(exported, indent=2).encode("utf-8"))
         print(f"Wrote {path}")
+
+
+def _status(result: TenantResult) -> str:
+    """Return a tenant's Status cell.
+
+    Args:
+        result: The tenant's result.
+
+    Returns:
+        Its status, such as ``ok``, and where it has an error, a colon and the error after it,
+        such as ``auth_failed: AADSTS50020 ...``.
+    """
+    return f"{result.status}: {result.error}" if result.error else result.status
 
 
 def load_results(path: Path) -> list[TenantResult]:

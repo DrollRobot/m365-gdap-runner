@@ -92,7 +92,7 @@ RESULT_COLUMNS = [
 ]
 
 # The workbook's columns, in order.
-COLUMNS = ["Tenant", "Status", "TenantId", *RESULT_COLUMNS, "Error"]
+COLUMNS = ["Tenant", "Status", "TenantId", *RESULT_COLUMNS]
 
 # Output files are named this, then today's date.
 FILE_STEM = "PasswordExpiration"
@@ -145,7 +145,8 @@ def report(results: list[TenantResult]) -> None:
 
     Args:
         results: Every tenant's result, in run order. A tenant that failed has its status
-            and error, and a blank cell for each name in :data:`RESULT_COLUMNS`.
+            and error in its Status cell, as :func:`_status` writes them, and a blank cell for
+            each name in :data:`RESULT_COLUMNS`.
     """
     if not results:
         print("No tenants ran; no workbook written.")
@@ -153,10 +154,9 @@ def report(results: list[TenantResult]) -> None:
     rows = [
         [
             result.tenant.display_name,
-            result.status,
+            _status(result),
             result.tenant.tenant_id,
             *_cells(result),
-            result.error,
         ]
         for result in results
     ]
@@ -234,6 +234,19 @@ def summary(policies: Mapping[str, str]) -> str:
         f"{text} ({', '.join(sorted(names, key=str.casefold))})"
         for text, names in sorted(domains.items())
     )
+
+
+def _status(result: TenantResult) -> str:
+    """Return a tenant's Status cell.
+
+    Args:
+        result: The tenant's result.
+
+    Returns:
+        Its status, such as ``ok``, and where it has an error, a colon and the error after it,
+        such as ``auth_failed: AADSTS50020 ...``.
+    """
+    return f"{result.status}: {result.error}" if result.error else result.status
 
 
 def _cells(result: TenantResult) -> list[Any]:

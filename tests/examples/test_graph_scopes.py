@@ -46,13 +46,13 @@ def test_graph_scopes_workbook_lists_every_tenant(
     assert capsys.readouterr().out == f"Wrote {path}\n"
     sheet = load_workbook(path)["Tenants"]
     assert list(sheet.iter_rows(values_only=True)) == [
-        ("Tenant", "Status", "TenantId", "HasScopes", "Missing", "Scopes", "Error"),
-        ("Alpha", "ok", TENANT_A, False, "Mail.Read", "Policy.Read.All User.Read.All", None),
-        ("beta corp", "auth_failed", TENANT_B, None, None, None, "AADSTS65001"),
+        ("Tenant", "Status", "TenantId", "HasScopes", "Missing", "Scopes"),
+        ("Alpha", "ok", TENANT_A, False, "Mail.Read", "Policy.Read.All User.Read.All"),
+        ("beta corp", "auth_failed: AADSTS65001", TENANT_B, None, None, None),
     ]
     assert sheet.freeze_panes == "A2"
     (table,) = sheet.tables.values()
-    assert table.ref == "A1:G3"
+    assert table.ref == "A1:F3"
     assert_consolas(path)
 
 
