@@ -27,9 +27,10 @@ line starts with its set's number. Owner, for example, is one set with ``*`` all
 nothing excluded. A set that is the same as another is shown once.
 
 Each subscription gets a log line. After the last tenant, ``report()`` writes one workbook
-with a row per subscription, and one row for each tenant that has no subscriptions listed or
-that failed. A workbook never replaces another: where its name is taken, it gets the first
-free ``_2``, ``_3``, and so on.
+with a row per subscription, under a title row. A tenant with no subscriptions listed, or that
+failed, gets one row with blank subscription cells. A subscription whose permissions request
+fails has the error in its row's ``Error`` cell. A workbook never replaces another: where its
+name is taken, it gets the first free ``_2``, ``_3``, and so on.
 
 Every request only reads.
 """
@@ -75,27 +76,22 @@ PERMISSION_LISTS = {
     "notDataActions": "NotDataActions",
 }
 
-# The workbook columns of one subscription, in order: the keys of each subscription ``run()``
-# returns.
-SUBSCRIPTION_COLUMNS = [
-    "SubscriptionId",
-    "SubscriptionName",
-    *PERMISSION_LISTS.values(),
-    "Note",
-]
+# The workbook columns of one subscription, in order.
+SUBSCRIPTION_COLUMNS = ["SubscriptionId", "SubscriptionName", *PERMISSION_LISTS.values()]
 
-# The workbook's columns, in order.
-COLUMNS = ["Tenant", "TenantId", "Status", *SUBSCRIPTION_COLUMNS, "Error"]
+# The workbook's columns, in order, below the title row.
+COLUMNS = ["Tenant", "TenantId", "Status", "Error", *SUBSCRIPTION_COLUMNS]
 
-# What a subscription's row says when ARM returns no permission set for it.
-NO_ACTIONS = "No actions listed"
+# The workbook's title row.
+TITLE = "Actions allowed on each Azure subscription"
 
-# What a tenant's one row says when ARM lists no subscriptions.
-NO_SUBSCRIPTIONS = "No subscriptions listed"
+# Widest a column is made to fit its longest line, in characters.
+MAX_COLUMN_WIDTH = 80
 
-# The workbook's font, and its size in points.
+# The workbook's font, its size in points, and the title row's size.
 FONT = "Consolas"
 FONT_SIZE = 11
+TITLE_FONT_SIZE = 20
 
 
 def run(ctx: TenantContext) -> list[dict[str, Any]]:
@@ -105,36 +101,35 @@ def run(ctx: TenantContext) -> list[dict[str, Any]]:
         ctx: The tenant context supplied by the runner.
 
     Returns:
-        One dict per subscription, with a key per name in :data:`SUBSCRIPTION_COLUMNS`, in the
-        order ARM lists them. Each permission column holds one line per action, as
-        :func:`permission_cells` writes them. A subscription whose permissions request fails
-        gets the error as its note, and blank permission cells.
+        One dict per subscription, in the order ARM lists them, with a key per name in
+        :data:`SUBSCRIPTION_COLUMNS` and ``Error``. Each permission column holds one line per
+        action, as :func:`permission_cells` writes them. ``Error`` is None, or for a
+        subscription whose permissions request fails, the error, with blank permission cells.
     """
     subscriptions = ctx.arm.get_all("/subscriptions", api_version=SUBSCRIPTIONS_API)
     found: list[dict[str, Any]] = []
     for subscription in subscriptions:
         sub_id = str(subscription["subscriptionId"])
         name = str(subscription.get("displayName") or sub_id)
-        row: dict[str, Any] = dict.fromkeys(SUBSCRIPTION_COLUMNS)
+        row: dict[str, Any] = dict.fromkeys([*SUBSCRIPTION_COLUMNS, "Error"])
         row["SubscriptionId"] = sub_id
         row["SubscriptionName"] = name
         try:
             sets = permission_sets(ctx.arm, sub_id)
         except ArmError as exc:
-            row["Note"] = f"Permissions request failed: {exc.status} {exc.code}"
-            logger.warning("Subscription %s (%s): %s", name, sub_id, row["Note"])
+            row["Error"] = f"Permissions request failed: {exc.status} {exc.code}"
+            logger.warning("Subscription %s (%s): %s", name, sub_id, row["Error"])
             found.append(row)
             continue
         row.update(permission_cells(sets))
         if not sets:
-            row["Note"] = NO_ACTIONS
-            logger.info("Subscription %s (%s): %s", name, sub_id, NO_ACTIONS)
+            logger.info("Subscription %s (%s): no actions listed", name, sub_id)
         else:
             actions = "; ".join(str(row["Actions"] or "").splitlines()) or "none"
             logger.info("Subscription %s (%s): actions %s", name, sub_id, actions)
         found.append(row)
     if not found:
-        logger.info(NO_SUBSCRIPTIONS)
+        logger.info("No subscriptions listed")
     return found
 
 
@@ -187,12 +182,12 @@ def permission_cells(sets: Iterable[Mapping[str, Iterable[str]]]) -> dict[str, s
 
 
 def report(results: list[TenantResult]) -> None:
-    """Write one workbook with a row per subscription, as a filterable table.
+    """Write one workbook with a row per subscription, as a filterable table under a title.
 
     Args:
-        results: Every tenant's result, in run order. A tenant that failed gets one row with
-            its status and error, and blank subscription cells. A tenant with no subscriptions
-            listed gets one row with :data:`NO_SUBSCRIPTIONS` as its note.
+        results: Every tenant's result, in run order. A tenant that failed, or that has no
+            subscriptions listed, gets one row with its status and error, and blank
+            subscription cells.
     """
     if not results:
         print("No tenants ran; no workbook written.")
@@ -200,14 +195,12 @@ def report(results: list[TenantResult]) -> None:
     rows = []
     for result in results:
         tenant = [result.tenant.display_name, result.tenant.tenant_id, result.status]
-        found = result.result if isinstance(result.result, list) else None
+        found = result.result if isinstance(result.result, list) else []
         if not found:
-            note = NO_SUBSCRIPTIONS if found is not None else None
-            blank = [None] * (len(SUBSCRIPTION_COLUMNS) - 1)
-            rows.append([*tenant, *blank, note, result.error])
-        for subscription in found or []:
+            rows.append([*tenant, result.error, *[None] * len(SUBSCRIPTION_COLUMNS)])
+        for subscription in found:
             cells = [subscription.get(column) for column in SUBSCRIPTION_COLUMNS]
-            rows.append([*tenant, *cells, result.error])
+            rows.append([*tenant, result.error or subscription.get("Error"), *cells])
     options = {
         # Every cell's font, unless its format says otherwise. With no font scheme, Excel shows
         # FONT itself, not the theme's font, Calibri.
@@ -232,10 +225,12 @@ def report(results: list[TenantResult]) -> None:
             for column in COLUMNS
         ]
         sheet = workbook.add_worksheet("Subscriptions")
+        title = workbook.add_format({"bold": True, "font_size": TITLE_FONT_SIZE})
+        sheet.write(0, 0, TITLE, title)
         sheet.add_table(
+            1,
             0,
-            0,
-            len(rows),
+            len(rows) + 1,
             len(COLUMNS) - 1,
             {
                 "name": "Subscriptions",
@@ -244,7 +239,8 @@ def report(results: list[TenantResult]) -> None:
                 "data": rows,
             },
         )
-        sheet.freeze_panes(1, 0)
+        sheet.freeze_panes(2, 0)
+        # The title runs on across the empty cells to its right, so it is left out of the widths.
         for number, column in enumerate(zip(COLUMNS, *rows, strict=True)):
             longest = max(
                 len(line)
@@ -252,7 +248,7 @@ def report(results: list[TenantResult]) -> None:
                 if value is not None
                 for line in str(value).split("\n")
             )
-            sheet.set_column(number, number, min(longest + 2, 80))
+            sheet.set_column(number, number, min(longest + 2, MAX_COLUMN_WIDTH))
 
     path, file = _create(f"{FILE_STEM}_{datetime.date.today().isoformat()}", ".xlsx")
     with file:

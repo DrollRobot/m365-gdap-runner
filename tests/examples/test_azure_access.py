@@ -38,19 +38,18 @@ from tests.examples._support import EXAMPLES_DIR, assert_consolas, run_all, shee
 
 AZURE_ACCESS = EXAMPLES_DIR / "azure_access.py"
 
-# The example's workbook columns.
+# The example's workbook columns, below its title row.
 COLUMNS = (
     "Tenant",
     "TenantId",
     "Status",
+    "Error",
     "SubscriptionId",
     "SubscriptionName",
     "Actions",
     "NotActions",
     "DataActions",
     "NotDataActions",
-    "Note",
-    "Error",
 )
 
 PERMISSIONS = "/providers/Microsoft.Authorization/permissions"
@@ -149,6 +148,11 @@ def azure_access(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     return module
 
 
+def _table(path: Path) -> list[tuple[Any, ...]]:
+    """Read the workbook's table, header row first: every row below the title row."""
+    return sheets(path)["Subscriptions"][1:]
+
+
 def _logged(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
     """The example's own log records, as level and message."""
     return [
@@ -184,7 +188,7 @@ def test_azure_access_lists_each_subscriptions_actions(
     (path,) = (tmp_path / "reports").iterdir()
     assert path.name == f"AzureAccess_{datetime.date.today().isoformat()}.xlsx"
     assert capsys.readouterr().out == f"Wrote {path}\n"
-    alpha = ("Alpha", TENANT_A, "ok")
+    alpha = ("Alpha", TENANT_A, "ok", None)
     beta = ("beta corp", TENANT_B, "ok")
     alpha_prod_actions = (
         "1: *\n"
@@ -195,15 +199,13 @@ def test_azure_access_lists_each_subscriptions_actions(
     blob_read = "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read"
     excluded = "Microsoft.Authorization/*/Delete\nMicrosoft.Authorization/*/Write"
     failed = "Permissions request failed: 403 AuthorizationFailed"
-    assert sheets(path) == {
-        "Subscriptions": [
-            COLUMNS,
-            (*alpha, SUB_1, "Alpha Prod", alpha_prod_actions, None, None, None, None, None),
-            (*alpha, SUB_2, "Alpha Dev", None, None, None, None, "No actions listed", None),
-            (*beta, SUB_3, "Beta Prod", "*", excluded, blob_read, None, None, None),
-            (*beta, SUB_4, "Beta Dev", None, None, None, None, failed, None),
-        ]
-    }
+    assert _table(path) == [
+        COLUMNS,
+        (*alpha, SUB_1, "Alpha Prod", alpha_prod_actions, None, None, None),
+        (*alpha, SUB_2, "Alpha Dev", None, None, None, None),
+        (*beta, None, SUB_3, "Beta Prod", "*", excluded, blob_read, None),
+        (*beta, failed, SUB_4, "Beta Dev", None, None, None, None),
+    ]
     assert _logged(caplog) == [
         (
             "INFO",
@@ -212,7 +214,7 @@ def test_azure_access_lists_each_subscriptions_actions(
             "3: Microsoft.Authorization/roleAssignments/read; "
             "3: Microsoft.Authorization/roleDefinitions/read",
         ),
-        ("INFO", f"Subscription Alpha Dev ({SUB_2}): No actions listed"),
+        ("INFO", f"Subscription Alpha Dev ({SUB_2}): no actions listed"),
         ("INFO", f"Subscription Beta Prod ({SUB_3}): actions *"),
         ("WARNING", f"Subscription Beta Dev ({SUB_4}): {failed}"),
     ]
@@ -233,16 +235,17 @@ def test_azure_access_goes_on_after_a_tenant_error_and_shows_a_tenant_with_no_su
     assert run_all(azure_access, _arm_services(arms)) == 1
 
     (path,) = (tmp_path / "reports").iterdir()
-    alpha, beta = sheets(path)["Subscriptions"][1:]
-    assert alpha[:10] == ("Alpha", TENANT_A, "error", *(None,) * 7)
-    assert "400 BadRequest" in alpha[10]
-    blank = (None,) * 6
-    assert beta == ("beta corp", TENANT_B, "ok", *blank, "No subscriptions listed", None)
+    alpha, beta = _table(path)[1:]
+    assert alpha[:3] == ("Alpha", TENANT_A, "error")
+    assert "400 BadRequest" in alpha[3]
+    assert alpha[4:] == (None,) * 6
+    # No subscriptions listed: the subscription cells are blank.
+    assert beta == ("beta corp", TENANT_B, "ok", *(None,) * 7)
     assert ("INFO", "No subscriptions listed") in _logged(caplog)
 
 
 @pytest.mark.integration
-def test_azure_access_workbook_lists_the_tenants_that_failed(
+def test_azure_access_workbook_has_a_title_and_a_table_below_it(
     tmp_path: Path, azure_access: Any
 ) -> None:
     subscription = {
@@ -252,7 +255,7 @@ def test_azure_access_workbook_lists_the_tenants_that_failed(
         "NotActions": None,
         "DataActions": None,
         "NotDataActions": None,
-        "Note": None,
+        "Error": None,
     }
     azure_access.report(
         [
@@ -262,19 +265,25 @@ def test_azure_access_workbook_lists_the_tenants_that_failed(
     )
     (path,) = (tmp_path / "reports").iterdir()
     sheet = load_workbook(path)["Subscriptions"]
-    assert list(sheet.iter_rows(values_only=True)) == [
+    assert sheet["A1"].value == "Actions allowed on each Azure subscription"
+    assert sheet["A1"].font.b
+    assert (sheet["A1"].font.sz, sheet["A3"].font.sz) == (20, 11)
+    # The title is in A1 alone, and runs on across B1:J1, which stay empty.
+    assert not sheet.merged_cells.ranges
+    assert [cell.value for cell in sheet[1][1:]] == [None] * 9
+    assert list(sheet.iter_rows(min_row=2, values_only=True)) == [
         COLUMNS,
-        ("Alpha", TENANT_A, "ok", *subscription.values(), None),
-        ("beta corp", TENANT_B, "auth_failed", *(None,) * 7, "AADSTS65001"),
+        ("Alpha", TENANT_A, "ok", None, SUB_1, "Alpha Prod", subscription["Actions"], *(None,) * 3),
+        ("beta corp", TENANT_B, "auth_failed", "AADSTS65001", *(None,) * 6),
     ]
-    assert sheet.freeze_panes == "A2"
+    assert sheet.freeze_panes == "A3"
     (table,) = sheet.tables.values()
-    assert table.ref == "A1:K3"
+    assert table.ref == "A2:J4"
     assert table.tableStyleInfo is not None
     assert table.tableStyleInfo.name == "TableStyleMedium8"
     # A permission cell wraps, so each action shows on its own line.
-    assert sheet["F2"].alignment.wrap_text
-    assert not sheet["D2"].alignment.wrap_text
+    assert sheet["G3"].alignment.wrap_text
+    assert not sheet["E3"].alignment.wrap_text
     assert_consolas(path)
 
 
@@ -349,8 +358,7 @@ def test_azure_access_lists_actions_for_every_tenant(
 
     assert code == 0
     (workbook,) = tmp_path.glob("AzureAccess_*.xlsx")
-    rows = list(load_workbook(workbook)["Subscriptions"].iter_rows(min_row=2, values_only=True))
+    header, *rows = _table(workbook)
+    assert header == COLUMNS
     assert rows
     assert {row[2] for row in rows} == {"ok"}
-    # Every row is a subscription, or a tenant with none listed.
-    assert all(row[3] or row[9] == "No subscriptions listed" for row in rows), rows
